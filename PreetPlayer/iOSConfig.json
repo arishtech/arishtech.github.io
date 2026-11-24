@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": "2026-08-31",
+  "updatedAt": "2026-11-24",
   "ads": {
     "enabled": true,
     "googleAdsEnabled": true,
@@ -13,11 +13,11 @@
     "castRewardedUnlockEnabled": true,
     "castViewingBreakEnabled": true,
     "directFallbackEnabled": true,
-    "unityAdsEnabled": true,
-    "metaAdsEnabled": true,
-    "interstitialIntervalMinutes": 2,
+    "unityAdsEnabled": false,
+    "metaAdsEnabled": false,
+    "interstitialIntervalMinutes": 5,
     "playerStartRewardedCooldownMinutes": 4,
-    "castViewingBreakMinutes": 10,
+    "castViewingBreakMinutes": 7,
     "newUserGraceHours": 0
   },
   "fetch": {
