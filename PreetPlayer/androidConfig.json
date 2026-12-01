@@ -33,9 +33,9 @@
       "allowedSchemes": ["https", "http"]
     },
     "limits": {
-      "interstitialIntervalMinutes": { "min": 1, "max": 15 },
+      "interstitialIntervalMinutes": { "min": 3, "max": 15 },
       "playerStartRewardedCooldownMinutes": { "min": 0, "max": 12 },
-      "castViewingBreakMinutes": { "min": 1, "max": 120 },
+      "castViewingBreakMinutes": { "min": 5, "max": 120 },
       "newUserGraceHours": { "min": 0, "max": 16 },
       "cacheTtlMinutes": { "min": 5, "max": 1440 }
     }
