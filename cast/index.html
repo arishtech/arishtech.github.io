@@ -191,6 +191,82 @@
             overflow-wrap: anywhere;
         }
 
+        /* Welcome splash on load (~3s). Pure CSS so it dismisses itself even if scripts fail to load. */
+        #castSplash {
+            position: fixed;
+            inset: 0;
+            z-index: 30;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 14px;
+            padding: 32px 24px;
+            box-sizing: border-box;
+            text-align: center;
+            background: radial-gradient(ellipse at center, #1c1c2e 0%, #0a0a12 70%, #000 100%);
+            pointer-events: none;
+            /* Fully on screen for 2.5s, fades out over 0.5s: 3.0s total, always. */
+            animation: preet-splash-out 0.5s ease 2.5s forwards;
+        }
+
+        .cast-splash-welcome {
+            font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+            font-size: clamp(14px, 2.4vmin, 22px);
+            font-weight: 600;
+            letter-spacing: 0.18em;
+            text-transform: uppercase;
+            color: rgba(255, 255, 255, 0.7);
+            animation: preet-splash-in 0.8s ease both;
+        }
+
+        .cast-splash-title {
+            font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+            font-size: clamp(30px, 7vmin, 72px);
+            font-weight: 800;
+            line-height: 1.15;
+            letter-spacing: 0.02em;
+            color: #fff;
+            text-shadow: 0 4px 24px rgba(255, 0, 0, 0.35), 0 2px 8px rgba(0, 0, 0, 0.9);
+            max-width: 92vw;
+            overflow-wrap: anywhere;
+            animation: preet-splash-in 0.9s ease 0.2s both;
+        }
+
+        .cast-splash-bar {
+            width: clamp(120px, 22vmin, 240px);
+            height: 4px;
+            margin-top: 10px;
+            border-radius: 2px;
+            background: rgba(255, 255, 255, 0.18);
+            overflow: hidden;
+            animation: preet-splash-in 0.9s ease 0.4s both;
+        }
+
+        .cast-splash-bar::after {
+            content: "";
+            display: block;
+            height: 100%;
+            width: 100%;
+            background: #ff2d2d;
+            transform-origin: left center;
+            animation: preet-splash-fill 2.5s linear both;
+        }
+
+        @keyframes preet-splash-in {
+            from { opacity: 0; transform: translateY(12px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+
+        @keyframes preet-splash-fill {
+            from { transform: scaleX(0); }
+            to { transform: scaleX(1); }
+        }
+
+        @keyframes preet-splash-out {
+            to { opacity: 0; visibility: hidden; }
+        }
+
         /* Log overlay: selectable, scrollable (D-pad / wheel / touch). Must allow pointer-events for selection. */
         #debug {
             position: fixed;
@@ -261,6 +337,11 @@
     </div>
     <div id="castContinuePhoneOverlay" aria-hidden="true" role="status" aria-live="polite">
         <div id="castContinuePhoneText">Please continue on your phone</div>
+    </div>
+    <div id="castSplash" aria-hidden="true">
+        <div class="cast-splash-welcome">Welcome to</div>
+        <div class="cast-splash-title">Preet Live Streaming Player</div>
+        <div class="cast-splash-bar"></div>
     </div>
     <div id="debug" class="log-viewer" tabindex="0" role="log" aria-label="Receiver debug log"></div>
     <!-- mpegts.js is required for IPTV TS (video/mp2t); CAF cannot play raw TS. Hls/dash load on demand. -->
