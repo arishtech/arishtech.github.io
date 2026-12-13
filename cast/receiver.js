@@ -1154,7 +1154,8 @@ async function resolveStream(url, headers, contentTypeHint) {
 
 /* ---------- Self-heal, candidate URLs, engine fallback, optimizations ---------- */
 
-var PREET_STALL_MS = 18000;
+/** IPTV portal edges can hold the first byte for 5–20s before bursting their buffer. */
+var PREET_STALL_MS = 30000;
 var PREET_SOFT_RETRY_MAX = 2;
 var PREET_SOFT_RETRY_DELAYS = [1000, 3000];
 var PREET_RESOLVE_CACHE_TTL_MS = 120000;
@@ -2108,6 +2109,51 @@ function tryStartPreetMpegts(playbackUrl, headers) {
       (hdr.Cookie ? " (Cookie present)" : " (no Cookie)") +
       (refererHost ? " refererHost=" + refererHost : "")
   );
+
+  /**
+   * Portal edges end or drop their response every so often; re-resolve live.php for a fresh edge token.
+   * @param {string} reason
+   * @returns {boolean} true when a reconnect was scheduled
+   */
+  function scheduleLiveReconnect(reason) {
+    const sess = preetCastSession;
+    if (
+      !sess ||
+      sess.playbackFailedFinalized ||
+      sess.mpegtsLiveReconnectCount >= 6 ||
+      !(isIptvPortalRedirectUrl(playbackUrl) || isLikelyIptvMpegTsEdgeUrl(playbackUrl))
+    ) {
+      return false;
+    }
+    sess.mpegtsLiveReconnectCount++;
+    logWarn("mpegts: " + reason + " — reconnect " + sess.mpegtsLiveReconnectCount + "/6");
+    sess.playbackProgressSeen = false;
+    startStallWatchdog();
+    scheduleCustomPlayerStart(function () {
+      if (!preetCastSession || preetCastSession.playbackFailedFinalized) return;
+      const baseUrl = preetCastSession.currentUrl || playbackUrl;
+      const portal = extractPortalStreamUrl(preetCastSession.customData);
+      const resolveFrom =
+        isIptvPortalRedirectUrl(portal) && !isLikelyIptvMpegTsEdgeUrl(baseUrl) ? portal : baseUrl;
+      resolveIptvPortalForCast(resolveFrom, preetCastSession.headers, preetCastSession.customData)
+        .then(function (resolved) {
+          if (!preetCastSession || preetCastSession.playbackFailedFinalized) return;
+          const portalStart = isIptvPortalRedirectUrl(portal) ? portal : resolveFrom;
+          const picked = guardPortalResolveResult(portalStart, resolved, preetCastSession.customData);
+          const nextUrl = picked.finalUrl || baseUrl;
+          preetCastSession.currentUrl = nextUrl;
+          const hdr = applyPortalResolveToSession(preetCastSession.headers, picked, preetCastSession.customData);
+          preetCastSession.headers = hdr;
+          tryStartPreetMpegts(nextUrl, hdr);
+        })
+        .catch(function (e) {
+          logWarn("mpegts live reconnect resolve failed: " + formatAnyError(e));
+          tryStartPreetMpegts(baseUrl, preetCastSession.headers);
+        });
+    });
+    return true;
+  }
+
   try {
     preetMpegtsInstance = mpegts.createPlayer(
       {
@@ -2155,6 +2201,8 @@ function tryStartPreetMpegts(playbackUrl, headers) {
         tryStartPreetMpegts(portalUrl, preetCastSession.customData);
         return;
       }
+
+      if (isNetworkErr && !isHttpStatus && scheduleLiveReconnect("live stream dropped (network error)")) return;
 
       if (isHttpStatus && preetCastSession && !preetCastSession.mpegtsHeaderRetry) {
         preetCastSession.mpegtsHeaderRetry = true;
@@ -2226,43 +2274,7 @@ function tryStartPreetMpegts(playbackUrl, headers) {
     if (mpegts.Events && mpegts.Events.LOADING_COMPLETE) {
       preetMpegtsInstance.on(mpegts.Events.LOADING_COMPLETE, function () {
         log("mpegts: LOADING_COMPLETE");
-        const sess = preetCastSession;
-        if (
-          sess &&
-          !sess.playbackFailedFinalized &&
-          sess.mpegtsLiveReconnectCount < 6 &&
-          (isIptvPortalRedirectUrl(playbackUrl) || isLikelyIptvMpegTsEdgeUrl(playbackUrl))
-        ) {
-          sess.mpegtsLiveReconnectCount++;
-          logWarn(
-            "mpegts: live HTTP stream ended — reconnect " +
-              sess.mpegtsLiveReconnectCount +
-              "/6"
-          );
-          scheduleCustomPlayerStart(function () {
-            if (!preetCastSession || preetCastSession.playbackFailedFinalized) return;
-            const baseUrl = preetCastSession.currentUrl || playbackUrl;
-            const portal = extractPortalStreamUrl(preetCastSession.customData);
-            const resolveFrom =
-              isIptvPortalRedirectUrl(portal) && !isLikelyIptvMpegTsEdgeUrl(baseUrl) ? portal : baseUrl;
-            resolveIptvPortalForCast(resolveFrom, preetCastSession.headers, preetCastSession.customData)
-              .then(function (resolved) {
-                if (!preetCastSession || preetCastSession.playbackFailedFinalized) return;
-                const portalStart = isIptvPortalRedirectUrl(portal) ? portal : resolveFrom;
-                const picked = guardPortalResolveResult(portalStart, resolved, preetCastSession.customData);
-                const nextUrl = picked.finalUrl || baseUrl;
-                preetCastSession.currentUrl = nextUrl;
-                const hdr = applyPortalResolveToSession(preetCastSession.headers, picked, preetCastSession.customData);
-                preetCastSession.headers = hdr;
-                tryStartPreetMpegts(nextUrl, hdr);
-              })
-              .catch(function (e) {
-                logWarn("mpegts live reconnect resolve failed: " + formatAnyError(e));
-                tryStartPreetMpegts(baseUrl, preetCastSession.headers);
-              });
-          });
-          return;
-        }
+        if (scheduleLiveReconnect("live HTTP stream ended")) return;
         markPlaybackProgress();
         preetBroadcastMediaStatus(true);
         try {
@@ -2637,8 +2649,21 @@ playerManager.addEventListener(cast.framework.events.EventType.ERROR, (event) =>
       }
     }
   } catch (_errHandler) {}
+  if (isCustomEngineActive()) {
+    log("CAF stub error ignored (custom engine " + preetCastSession.engine + " owns playback)");
+    return;
+  }
   scheduleCastingFailedMessage(formatPlayerErrorEvent(event));
 });
+
+/** CAF only holds a stub while mpegts.js / Hls.js / dash.js drive #castVideo; its IDLE/ERROR reports are noise then. */
+function isCustomEngineActive() {
+  const s = preetCastSession;
+  if (!s || s.playbackFailedFinalized) return false;
+  return (s.engine === "mpegts" && !!preetMpegtsInstance) ||
+    (s.engine === "hlsjs" && !!preetHlsInstance) ||
+    (s.engine === "dashjs" && !!preetDashInstance);
+}
 
 playerManager.addEventListener(cast.framework.events.EventType.MEDIA_STATUS, () => {
   try {
@@ -2653,8 +2678,12 @@ playerManager.addEventListener(cast.framework.events.EventType.MEDIA_STATUS, () 
     if (short) line += " contentId=" + short;
     log(line);
     if (idle === 4) {
-      logWarn("MEDIA_STATUS: idleReason=4 (ERROR) — playback failed");
-      scheduleCastingFailedMessage("Playback stopped with an error on the receiver.");
+      if (isCustomEngineActive()) {
+        log("MEDIA_STATUS: idleReason=4 from CAF stub ignored (custom engine " + preetCastSession.engine + " owns playback)");
+      } else {
+        logWarn("MEDIA_STATUS: idleReason=4 (ERROR) — playback failed");
+        scheduleCastingFailedMessage("Playback stopped with an error on the receiver.");
+      }
     }
     try {
       const psNum = typeof ps === "number" ? ps : parseInt(String(ps), 10);
