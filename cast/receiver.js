@@ -1762,6 +1762,11 @@ async function startPlaybackPipeline(options) {
   session.currentUrl = url;
   session.headers = buildHeadersForPlaybackUrl(url, customData);
 
+  if (!isPhoneRelayUrl(url) && extractCandidateUrls(customData, "").some(isPhoneRelayUrl)) {
+    // The relay's portal connection would hold the account's single slot this direct candidate needs.
+    sendPreetCustomMessage({ type: "phoneRelayRelease" });
+  }
+
   if (isIptvPortalRedirectUrl(url) && isTsPlaybackRequired(customData, url, session.mimeHint || "")) {
     const portalResolved = await resolveIptvPortalForCast(url, session.headers, customData);
     if (gen !== session.loadGeneration) return { ok: false, reason: "superseded" };
@@ -2349,7 +2354,7 @@ function tryStartPreetMpegts(playbackUrl, headers) {
     // The previous edge connection can hold the portal's single slot for a few seconds (509 / 403).
     // The phone relay keeps its portal connection across receiver requests, so it can be retried right away.
     const delayMs = viaPhone
-      ? sess.mpegtsLiveReconnectCount > 1 ? PREET_PHONE_RELAY_RECONNECT_DELAY_MS : 0
+      ? Math.min(PREET_PHONE_RELAY_RECONNECT_DELAY_MS * (sess.mpegtsLiveReconnectCount - 1), 2000)
       : Math.min(1000 * (sess.mpegtsLiveReconnectCount - 1), 4000);
     logWarn(
       "mpegts: " + reason + " — reconnect " + sess.mpegtsLiveReconnectCount + "/" + PREET_LIVE_RECONNECT_MAX +
@@ -2404,7 +2409,9 @@ function tryStartPreetMpegts(playbackUrl, headers) {
       {
         enableWorker: false,
         enableStashBuffer: true,
-        stashInitialSize: 3840 * 1024,
+        // Must stay below mpegts.js's initial 3 MB stash buffer: a larger value throws a RangeError on the first
+        // chunk, reported as NetworkError "Exception".
+        stashInitialSize: 512 * 1024,
         liveBufferLatencyChasing: false,
         liveBufferLatencyMaxLatency: 8,
         liveBufferLatencyMinRemain: 1.2,
@@ -2415,8 +2422,11 @@ function tryStartPreetMpegts(playbackUrl, headers) {
         fixAudioTimestampGap: true,
       }
     );
-    preetMpegtsInstance.on(mpegts.Events.ERROR, function (etype, detail) {
-      logError("mpegts.Events.ERROR type=" + stringifyForLog(etype) + " detail=" + stringifyForLog(detail));
+    preetMpegtsInstance.on(mpegts.Events.ERROR, function (etype, detail, info) {
+      logError(
+        "mpegts.Events.ERROR type=" + stringifyForLog(etype) + " detail=" + stringifyForLog(detail) +
+          (info ? " info=" + stringifyForLog(info) : "")
+      );
       const detailStr = stringifyForLog(detail);
       const isHttpStatus =
         detailStr.indexOf("HttpStatusCodeInvalid") >= 0 || detailStr.indexOf("StatusCode") >= 0;
@@ -2812,10 +2822,9 @@ playerManager.setMessageInterceptor(cast.framework.messages.MessageType.LOAD, as
       mimeType = String(sr.contentType).trim();
     }
 
+    // The loaded URL is always first here, so the sender's candidateIndex (into its own order) does not apply.
     const candidateUrls = extractCandidateUrls(customData, urlToResolve);
-    let startIndex = 0;
-    const cdIdx = parseInt(String(customData.candidateIndex != null ? customData.candidateIndex : "0"), 10);
-    if (Number.isFinite(cdIdx) && cdIdx >= 0 && cdIdx < candidateUrls.length) startIndex = cdIdx;
+    const startIndex = 0;
 
     log("--------------------------------");
     log("LOAD contentUrl/contentId: " + originalUrl);
