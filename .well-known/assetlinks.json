@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.arishtech.preetplayer",
+      "sha256_cert_fingerprints": [
+        "05:B0:B7:EE:ED:9E:D8:83:9B:6A:9F:3B:F6:F0:BF:94:B7:5F:5C:43:52:66:43:DA:CA:7A:66:5D:5D:FE:3A:E3"
+      ]
+    }
+  }
+]
