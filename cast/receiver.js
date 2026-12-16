@@ -505,6 +505,14 @@ function isVueottStyleUrl(url) {
   return u.includes("vueott") || u.includes("/play/live.php") || u.includes("/live.php");
 }
 
+/**
+ * The sender phone relaying a portal stream over Wi-Fi (`http://<lan-ip>:<port>/cast/<token>/stream.ts`).
+ * The phone already sends the portal's headers / cookie upstream, so these are fetched bare and never re-resolved.
+ */
+function isPhoneRelayUrl(url) {
+  return /^http:\/\/[^/]+\/cast\/[0-9a-f]{16,}\/stream\.ts(\?|$)/i.test(String(url || "").trim());
+}
+
 /** Warmed vueott CDN path `.../live/play/<token>/<id>` on a numeric host. */
 function isLikelyIptvMpegTsEdgeUrl(url) {
   const u = String(url || "").toLowerCase();
@@ -565,6 +573,7 @@ function extractPortalStreamUrl(customData) {
  * @param {unknown} customData
  */
 function buildHeadersForPlaybackUrl(playbackUrl, customData) {
+  if (isPhoneRelayUrl(playbackUrl)) return {};
   const hdr = Object.assign({}, extractPlaybackHeaders(customData));
   const cd = asObject(customData);
   const compatCookie = String(cd.compatCookie || "").trim();
@@ -665,6 +674,7 @@ function preferResolvedEdgeUrlForPortal(candidateUrl, customData) {
   if (
     phoneResolved &&
     !isIptvPortalRedirectUrl(phoneResolved) &&
+    !isPhoneRelayUrl(phoneResolved) &&
     phoneResolved !== candidateUrl
   ) {
     if (isLikelyIptvMpegTsEdgeUrl(phoneResolved) && !hasCompatSessionCookie(customData)) {
@@ -1167,6 +1177,8 @@ var PREET_LIVE_RECONNECT_MAX = 6;
  * against the account's single slot (~35–40s observed), so retry by time rather than by count.
  */
 var PREET_PORTAL_START_BUDGET_MS = 75000;
+/** Reconnects to the sender's Wi-Fi relay before first playback, then fall back to the portal candidate. */
+var PREET_PHONE_RELAY_START_RETRIES = 2;
 /** Mid-playback recreations of a non-portal player before giving up and telling the phone. */
 var PREET_LIVE_STALL_RETRY_MAX = 2;
 var PREET_RECEIVER_STATE_HEARTBEAT_MS = 5000;
@@ -1236,6 +1248,7 @@ function extractCandidateUrls(customData, primaryUrl) {
 
 /** @param {unknown} customData @param {string} url @param {string} probeHint */
 function shouldSkipResolveStream(customData, url, probeHint) {
+  if (isPhoneRelayUrl(url)) return true;
   if (isIptvPortalRedirectUrl(url)) return false;
   const cd = asObject(customData);
   const sr = asObject(cd.streamRequest);
@@ -2270,15 +2283,19 @@ function tryStartPreetMpegts(playbackUrl, headers) {
    */
   function scheduleLiveReconnect(reason) {
     const sess = preetCastSession;
+    const viaPhone = isPhoneRelayUrl(playbackUrl);
     if (
       !sess ||
       sess.playbackFailedFinalized ||
-      !(isIptvPortalRedirectUrl(playbackUrl) || isLikelyIptvMpegTsEdgeUrl(playbackUrl))
+      !(viaPhone || isIptvPortalRedirectUrl(playbackUrl) || isLikelyIptvMpegTsEdgeUrl(playbackUrl))
     ) {
       return false;
     }
     if (sess.mpegtsReconnectPending) return true;
-    const inStartWindow = !sess.everPlayed && Date.now() - sess.liveStartAt < PREET_PORTAL_START_BUDGET_MS;
+    // An unreachable phone (client isolation, VPN) will not recover; give up fast so the portal candidate runs.
+    if (viaPhone && !sess.everPlayed && sess.mpegtsLiveReconnectCount >= PREET_PHONE_RELAY_START_RETRIES) return false;
+    const inStartWindow =
+      !viaPhone && !sess.everPlayed && Date.now() - sess.liveStartAt < PREET_PORTAL_START_BUDGET_MS;
     if (sess.mpegtsLiveReconnectCount >= PREET_LIVE_RECONNECT_MAX && !inStartWindow) {
       if (!sess.everPlayed) return false;
       logWarn("mpegts: " + reason + " — reconnects exhausted");
@@ -2301,6 +2318,10 @@ function tryStartPreetMpegts(playbackUrl, headers) {
       scheduleCustomPlayerStart(function () {
         sess.mpegtsReconnectPending = false;
         if (preetCastSession !== sess || sess.playbackFailedFinalized) return;
+        if (viaPhone) {
+          tryStartPreetMpegts(playbackUrl, {});
+          return;
+        }
         const baseUrl = sess.currentUrl || playbackUrl;
         const portal = extractPortalStreamUrl(sess.customData);
         // Edge URLs carry a one-shot token the panel rejects on reuse; only live.php hands out a fresh one.
