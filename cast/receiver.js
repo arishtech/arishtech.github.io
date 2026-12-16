@@ -1177,8 +1177,15 @@ var PREET_LIVE_RECONNECT_MAX = 6;
  * against the account's single slot (~35–40s observed), so retry by time rather than by count.
  */
 var PREET_PORTAL_START_BUDGET_MS = 75000;
-/** Reconnects to the sender's Wi-Fi relay before first playback, then fall back to the portal candidate. */
+/** Reconnects to an unreachable sender Wi-Fi relay before falling back to the portal candidate. */
 var PREET_PHONE_RELAY_START_RETRIES = 2;
+/**
+ * Start budget once the relay answered: it keeps one portal connection open across receiver reconnects, while the
+ * portal candidate cannot work from the TV (no CORS / portal headers) and would fight the phone for the slot.
+ */
+var PREET_PHONE_RELAY_START_BUDGET_MS = 30000;
+var PREET_PHONE_RELAY_RECONNECT_DELAY_MS = 500;
+var PREET_PHONE_RELAY_PROBE_TIMEOUT_MS = 3000;
 /** Mid-playback recreations of a non-portal player before giving up and telling the phone. */
 var PREET_LIVE_STALL_RETRY_MAX = 2;
 var PREET_RECEIVER_STATE_HEARTBEAT_MS = 5000;
@@ -1641,6 +1648,8 @@ function initPreetCastSession(loadRequestData, customData, candidateUrls, startI
     mpegtsReconnectPending: false,
     everPlayed: false,
     liveStallRetries: 0,
+    phoneRelayProbed: false,
+    phoneRelayReachable: false,
     hlsInlineRecover: 0,
     dashInlineRecover: 0,
   };
@@ -2243,10 +2252,36 @@ function destroyPreetMpegts() {
 }
 
 /**
+ * HEAD on the sender's relay (no portal traffic) decides whether failures there are worth retrying or the phone is
+ * unreachable from the TV and the portal candidate must take over.
+ * @param {string} url
+ */
+function preetProbePhoneRelay(url) {
+  const sess = preetCastSession;
+  if (!sess || sess.phoneRelayProbed) return;
+  sess.phoneRelayProbed = true;
+  const ctrl = typeof AbortController === "function" ? new AbortController() : null;
+  const timer = setTimeout(function () {
+    if (ctrl) ctrl.abort();
+  }, PREET_PHONE_RELAY_PROBE_TIMEOUT_MS);
+  fetch(url, { method: "HEAD", cache: "no-store", signal: ctrl ? ctrl.signal : undefined })
+    .then(function (res) {
+      clearTimeout(timer);
+      sess.phoneRelayReachable = !!res.ok;
+      log("Phone relay probe: HTTP " + res.status);
+    })
+    .catch(function (e) {
+      clearTimeout(timer);
+      logWarn("Phone relay unreachable from TV: " + formatAnyError(e));
+    });
+}
+
+/**
  * @param {string} playbackUrl
  * @param {Record<string, string>} headers
  */
 function tryStartPreetMpegts(playbackUrl, headers) {
+  if (isPhoneRelayUrl(playbackUrl)) preetProbePhoneRelay(playbackUrl);
   const videoEl = document.getElementById("castVideo");
   if (!videoEl) {
     logError("mpegts: missing #castVideo element in page");
@@ -2293,9 +2328,16 @@ function tryStartPreetMpegts(playbackUrl, headers) {
     }
     if (sess.mpegtsReconnectPending) return true;
     // An unreachable phone (client isolation, VPN) will not recover; give up fast so the portal candidate runs.
-    if (viaPhone && !sess.everPlayed && sess.mpegtsLiveReconnectCount >= PREET_PHONE_RELAY_START_RETRIES) return false;
-    const inStartWindow =
-      !viaPhone && !sess.everPlayed && Date.now() - sess.liveStartAt < PREET_PORTAL_START_BUDGET_MS;
+    if (
+      viaPhone &&
+      !sess.everPlayed &&
+      !sess.phoneRelayReachable &&
+      sess.mpegtsLiveReconnectCount >= PREET_PHONE_RELAY_START_RETRIES
+    ) {
+      return false;
+    }
+    const startBudgetMs = viaPhone ? PREET_PHONE_RELAY_START_BUDGET_MS : PREET_PORTAL_START_BUDGET_MS;
+    const inStartWindow = !sess.everPlayed && Date.now() - sess.liveStartAt < startBudgetMs;
     if (sess.mpegtsLiveReconnectCount >= PREET_LIVE_RECONNECT_MAX && !inStartWindow) {
       if (!sess.everPlayed) return false;
       logWarn("mpegts: " + reason + " — reconnects exhausted");
@@ -2305,7 +2347,10 @@ function tryStartPreetMpegts(playbackUrl, headers) {
     sess.mpegtsLiveReconnectCount++;
     sess.mpegtsReconnectPending = true;
     // The previous edge connection can hold the portal's single slot for a few seconds (509 / 403).
-    const delayMs = Math.min(1000 * (sess.mpegtsLiveReconnectCount - 1), 4000);
+    // The phone relay keeps its portal connection across receiver requests, so it can be retried right away.
+    const delayMs = viaPhone
+      ? sess.mpegtsLiveReconnectCount > 1 ? PREET_PHONE_RELAY_RECONNECT_DELAY_MS : 0
+      : Math.min(1000 * (sess.mpegtsLiveReconnectCount - 1), 4000);
     logWarn(
       "mpegts: " + reason + " — reconnect " + sess.mpegtsLiveReconnectCount + "/" + PREET_LIVE_RECONNECT_MAX +
         (inStartWindow ? " (start window " + Math.round((Date.now() - sess.liveStartAt) / 1000) + "s)" : "") +
