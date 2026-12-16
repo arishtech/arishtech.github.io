@@ -1162,6 +1162,11 @@ var PREET_LIVE_STALL_MS = 12000;
 var PREET_LIVE_HEALTHY_RESET_MS = 20000;
 var PREET_LIVE_MONITOR_INTERVAL_MS = 2000;
 var PREET_LIVE_RECONNECT_MAX = 6;
+/**
+ * Before first playback a portal keeps refusing while it still counts the phone's just-closed connection
+ * against the account's single slot (~35–40s observed), so retry by time rather than by count.
+ */
+var PREET_PORTAL_START_BUDGET_MS = 75000;
 /** Mid-playback recreations of a non-portal player before giving up and telling the phone. */
 var PREET_LIVE_STALL_RETRY_MAX = 2;
 var PREET_RECEIVER_STATE_HEARTBEAT_MS = 5000;
@@ -1615,6 +1620,7 @@ function initPreetCastSession(loadRequestData, customData, candidateUrls, startI
     mpegtsHeaderRetry: false,
     mpegtsPortalFallbackTried: false,
     loadGeneration: 0,
+    liveStartAt: Date.now(),
     currentUrl: "",
     resolvedMime: "",
     mpegtsInlineRecover: 0,
@@ -2272,7 +2278,8 @@ function tryStartPreetMpegts(playbackUrl, headers) {
       return false;
     }
     if (sess.mpegtsReconnectPending) return true;
-    if (sess.mpegtsLiveReconnectCount >= PREET_LIVE_RECONNECT_MAX) {
+    const inStartWindow = !sess.everPlayed && Date.now() - sess.liveStartAt < PREET_PORTAL_START_BUDGET_MS;
+    if (sess.mpegtsLiveReconnectCount >= PREET_LIVE_RECONNECT_MAX && !inStartWindow) {
       if (!sess.everPlayed) return false;
       logWarn("mpegts: " + reason + " — reconnects exhausted");
       preetFinalizePlaybackFailure("The live stream was lost and could not be reconnected.");
@@ -2284,6 +2291,7 @@ function tryStartPreetMpegts(playbackUrl, headers) {
     const delayMs = Math.min(1000 * (sess.mpegtsLiveReconnectCount - 1), 4000);
     logWarn(
       "mpegts: " + reason + " — reconnect " + sess.mpegtsLiveReconnectCount + "/" + PREET_LIVE_RECONNECT_MAX +
+        (inStartWindow ? " (start window " + Math.round((Date.now() - sess.liveStartAt) / 1000) + "s)" : "") +
         (delayMs ? " in " + delayMs + "ms" : "")
     );
     sess.playbackProgressSeen = false;
