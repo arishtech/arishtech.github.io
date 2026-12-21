@@ -73,6 +73,12 @@
   } else {
     document.getElementById("other").hidden = false;
   }
+  const params = new URLSearchParams(window.location.search);
+  const channelName = params.get("n");
+
+  document.title = channelName
+      ? "Watch " + channelName + " on Preet Live Streamining Player"
+      : "Preet Live Streaminig Player";
 </script>
 </body>
 </html>
