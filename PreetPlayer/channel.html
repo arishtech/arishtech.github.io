@@ -69,9 +69,10 @@
   if (isAndroid && name) {
     document.getElementById("android").hidden = false;
     // Chrome-style intent URL: opens the app if installed, otherwise falls back to Google Play.
-    document.getElementById("openApp").href =
-      "intent://channel?" + q + "#Intent;scheme=preettv;package=" + PACKAGE +
+    var intentURL = "intent://channel?" + q + "#Intent;scheme=preettv;package=" + PACKAGE +
       ";S.browser_fallback_url=" + encodeURIComponent(PLAY_URL) + ";end";
+    document.location = intentURL;
+    document.getElementById("openApp").href = intentURL;
   } else {
     document.getElementById("other").hidden = false;
   }
