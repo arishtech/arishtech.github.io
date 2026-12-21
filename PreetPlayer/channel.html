@@ -23,7 +23,7 @@
 </head>
 <body>
 <div class="card">
-  <h1>Preet TV</h1>
+  <h1>Preet Live Streaming Player</h1>
   <div class="channel" id="channel">A channel was shared with you</div>
   <div class="category" id="category"></div>
 
@@ -38,10 +38,6 @@
 
 <div id="other" hidden>
   <p>Open this link on your Android phone to watch this channel in Preet TV.</p>
-  <a class="btn secondary" id="playStoreOther"
-     href="https://www.arishtech.com/PreetTV">
-     Download mobile app from Store
-  </a>
   <a class="btn secondary" id="appStore" href="#" hidden>Download mobile app from store!</a>
 </div>
 </div>
@@ -62,7 +58,7 @@
   var q = "n=" + encodeURIComponent(name) + (category ? "&c=" + encodeURIComponent(category) : "");
   var isAndroid = /Android/i.test(navigator.userAgent);
 
-  ["playStore", "playStoreOther"].forEach(function (id) { document.getElementById(id).href = PLAY_URL; });
+  document.getElementById("playStore").href = PLAY_URL;
 
   if (APP_STORE_URL) {
     var a = document.getElementById("appStore");
